@@ -126,6 +126,17 @@ public class SpeciesService {
         speciesLinkRepository.deleteById(linkId);
     }
 
+    @Transactional
+    public SpeciesLink updateLink(Long linkId, SpeciesLink updated) {
+        return speciesLinkRepository.findById(linkId).map(link -> {
+            link.setSourceSpeciesId(updated.getSourceSpeciesId());
+            link.setTargetSpeciesId(updated.getTargetSpeciesId());
+            link.setLabel(updated.getLabel());
+            link.setBidirectional(updated.isBidirectional());
+            return speciesLinkRepository.save(link);
+        }).orElseThrow(() -> new RuntimeException("Species link not found"));
+    }
+
     public List<SpeciesLink> getLinksBySpecies(Long speciesId) {
         return speciesLinkRepository.findAllBySpeciesId(speciesId);
     }

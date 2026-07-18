@@ -174,4 +174,21 @@ class SpeciesServiceTest {
         assertEquals(2L, taxonomy.getTargetNode().getId());
         assertTrue(taxonomy.getTargetNode().getChildren().isEmpty());
     }
+
+    @Test
+    void updateLink_Success() {
+        SpeciesLink existingLink = new SpeciesLink(100L, 1L, 2L, "Evolves", false);
+        SpeciesLink updatedLink = new SpeciesLink(100L, 2L, 1L, "Evolves", true);
+
+        when(speciesLinkRepository.findById(100L)).thenReturn(Optional.of(existingLink));
+        when(speciesLinkRepository.save(existingLink)).thenReturn(updatedLink);
+
+        SpeciesLink result = speciesService.updateLink(100L, updatedLink);
+
+        assertNotNull(result);
+        assertEquals(2L, result.getSourceSpeciesId());
+        assertEquals(1L, result.getTargetSpeciesId());
+        assertTrue(result.isBidirectional());
+        verify(speciesLinkRepository, times(1)).save(existingLink);
+    }
 }

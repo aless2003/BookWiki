@@ -63,6 +63,11 @@ public class SpeciesController {
         return speciesService.createLink(link);
     }
 
+    @PutMapping("/species/links/{linkId}")
+    public SpeciesLink updateLink(@PathVariable Long linkId, @Valid @RequestBody SpeciesLink link) {
+        return speciesService.updateLink(linkId, link);
+    }
+
     @DeleteMapping("/species/links/{linkId}")
     public void deleteLink(@PathVariable Long linkId) {
         speciesService.deleteLink(linkId);

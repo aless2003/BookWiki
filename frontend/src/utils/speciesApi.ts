@@ -52,3 +52,18 @@ export const deleteSpeciesLink = async (linkId: number): Promise<void> => {
         throw new Error('Failed to delete species link');
     }
 };
+
+export const updateSpeciesLink = async (linkId: number, link: SpeciesLink): Promise<SpeciesLink> => {
+    const response = await fetch(`${API_BASE_URL}/api/species/links/${linkId}`, {
+        method: 'PUT',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(link),
+    });
+    if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || 'Failed to update species link');
+    }
+    return response.json();
+};

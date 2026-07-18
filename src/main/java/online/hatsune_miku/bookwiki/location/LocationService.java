@@ -123,6 +123,17 @@ public class LocationService {
         locationLinkRepository.deleteById(id);
     }
 
+    @org.springframework.transaction.annotation.Transactional
+    public LocationLink updateLink(Long id, LocationLink updated) {
+        return locationLinkRepository.findById(id).map(link -> {
+            link.setSourceLocationId(updated.getSourceLocationId());
+            link.setTargetLocationId(updated.getTargetLocationId());
+            link.setLabel(updated.getLabel());
+            link.setBidirectional(updated.isBidirectional());
+            return locationLinkRepository.save(link);
+        }).orElseThrow(() -> new RuntimeException("Location link not found"));
+    }
+
     private void trackReferences(Location location) {
         StringBuilder content = new StringBuilder();
         if (location.getPictureUrl() != null) content.append(location.getPictureUrl());

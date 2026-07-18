@@ -60,9 +60,9 @@ import { WindowService } from '../utils/WindowService';
 import RichTextEditor from '../components/RichTextEditor';
 import { darkTheme } from '../theme';
 import { resolveShortcodes } from '../constants/media';
-import { fetchSpeciesFlow, createSpeciesLink, deleteSpeciesLink } from '../utils/speciesApi';
+import { fetchSpeciesFlow, createSpeciesLink, deleteSpeciesLink, updateSpeciesLink } from '../utils/speciesApi';
 import type { SpeciesFlow } from '../utils/speciesApi';
-import { fetchLocationFlow, createLocationLink, deleteLocationLink } from '../utils/locationApi';
+import { fetchLocationFlow, createLocationLink, deleteLocationLink, updateLocationLink } from '../utils/locationApi';
 import type { LocationFlow } from '../utils/locationApi';
 
 const drawerWidth = 240;
@@ -359,6 +359,43 @@ const Worldbuilding: React.FC = () => {
         }
     };
 
+    const handleToggleLinkDirection = async (edge: any) => {
+        if (!editEntry || !editEntry.id) return;
+        
+        let sourceId = edge.sourceSpeciesId;
+        let targetId = edge.targetSpeciesId;
+        let isBidirectional = edge.isBidirectional;
+        
+        const currentIsSource = sourceId === editEntry.id;
+        
+        if (isBidirectional) {
+            sourceId = editEntry.id;
+            targetId = edge.sourceSpeciesId === editEntry.id ? edge.targetSpeciesId : edge.sourceSpeciesId;
+            isBidirectional = false;
+        } else if (currentIsSource) {
+            sourceId = edge.targetSpeciesId;
+            targetId = editEntry.id;
+            isBidirectional = false;
+        } else {
+            isBidirectional = true;
+        }
+        
+        try {
+            await updateSpeciesLink(edge.id!, {
+                id: edge.id,
+                sourceSpeciesId: sourceId,
+                targetSpeciesId: targetId,
+                label: edge.label,
+                isBidirectional: isBidirectional
+            });
+            success('Relationship direction updated');
+            loadSpeciesFlow(editEntry.id);
+        } catch (err) {
+            console.error('Failed to toggle relationship direction', err);
+            error('Failed to update relationship direction');
+        }
+    };
+
     const handleCreateLocLink = async () => {
         if (!editEntry || !editEntry.id || newLocLink.targetId === '') return;
         
@@ -389,6 +426,43 @@ const Worldbuilding: React.FC = () => {
         } catch (err) {
             console.error('Failed to delete link', err);
             error('Failed to remove relationship');
+        }
+    };
+
+    const handleToggleLocLinkDirection = async (edge: any) => {
+        if (!editEntry || !editEntry.id) return;
+        
+        let sourceId = edge.sourceLocationId;
+        let targetId = edge.targetLocationId;
+        let isBidirectional = edge.isBidirectional;
+        
+        const currentIsSource = sourceId === editEntry.id;
+        
+        if (isBidirectional) {
+            sourceId = editEntry.id;
+            targetId = edge.sourceLocationId === editEntry.id ? edge.targetLocationId : edge.sourceLocationId;
+            isBidirectional = false;
+        } else if (currentIsSource) {
+            sourceId = edge.targetLocationId;
+            targetId = editEntry.id;
+            isBidirectional = false;
+        } else {
+            isBidirectional = true;
+        }
+        
+        try {
+            await updateLocationLink(edge.id!, {
+                id: edge.id,
+                sourceLocationId: sourceId,
+                targetLocationId: targetId,
+                label: edge.label,
+                isBidirectional: isBidirectional
+            });
+            success('Relationship direction updated');
+            loadLocationFlow(editEntry.id);
+        } catch (err) {
+            console.error('Failed to toggle relationship direction', err);
+            error('Failed to update relationship direction');
         }
     };
 
@@ -1009,8 +1083,24 @@ const Worldbuilding: React.FC = () => {
                                                                     primary={otherLoc?.name || 'Unknown'} 
                                                                     secondary={
                                                                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                                                                            {edge.isBidirectional ? <LinkIcon sx={{ fontSize: 14 }} /> : (isIncoming ? '←' : '→')}
-                                                                            {edge.label || 'Related'}
+                                                                            <Tooltip title="Click to change relationship direction">
+                                                                                <IconButton 
+                                                                                    size="small" 
+                                                                                    onClick={() => handleToggleLocLinkDirection(edge)}
+                                                                                    sx={{ p: 0.25, minWidth: 0 }}
+                                                                                >
+                                                                                    {edge.isBidirectional ? (
+                                                                                        <LinkIcon sx={{ fontSize: 16 }} />
+                                                                                    ) : (
+                                                                                        <Typography variant="body2" sx={{ fontWeight: 'bold' }}>
+                                                                                            {isIncoming ? '←' : '→'}
+                                                                                        </Typography>
+                                                                                    )}
+                                                                                </IconButton>
+                                                                            </Tooltip>
+                                                                            <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                                                                                {edge.label || 'Related'}
+                                                                            </Typography>
                                                                         </Box>
                                                                     }
                                                                 />
@@ -1219,8 +1309,7 @@ const Worldbuilding: React.FC = () => {
                                                                             <LinkIcon /> Related Species
                                                                         </Typography>
                                                                         <Divider sx={{ mb: 2 }} />
-                                                                        
-                                                                        {isFlowLoading ? (
+                                                                                                                                          {isFlowLoading ? (
                                                                             <Box sx={{ display: 'flex', justifyContent: 'center', p: 2 }}>
                                                                                 <CircularProgress size={24} />
                                                                             </Box>
@@ -1230,7 +1319,7 @@ const Worldbuilding: React.FC = () => {
                                                                                     const otherId = edge.sourceSpeciesId === editEntry.id ? edge.targetSpeciesId : edge.sourceSpeciesId;
                                                                                     const otherSpecies = species.find(s => s.id === otherId);
                                                                                     const isIncoming = edge.targetSpeciesId === editEntry.id && !edge.isBidirectional;
-
+ 
                                                                                     return (
                                                                                         <ListItem
                                                                                             key={edge.id}
@@ -1245,13 +1334,30 @@ const Worldbuilding: React.FC = () => {
                                                                                                 primary={otherSpecies?.name || 'Unknown'}
                                                                                                 secondary={
                                                                                                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                                                                                                        {edge.isBidirectional ? <LinkIcon sx={{ fontSize: 14 }} /> : (isIncoming ? '←' : '→')}
-                                                                                                        {edge.label || 'Related'}
+                                                                                                        <Tooltip title="Click to change relationship direction">
+                                                                                                            <IconButton 
+                                                                                                                size="small" 
+                                                                                                                onClick={() => handleToggleLinkDirection(edge)}
+                                                                                                                sx={{ p: 0.25, minWidth: 0 }}
+                                                                                                            >
+                                                                                                                {edge.isBidirectional ? (
+                                                                                                                    <LinkIcon sx={{ fontSize: 16 }} />
+                                                                                                                ) : (
+                                                                                                                    <Typography variant="body2" sx={{ fontWeight: 'bold' }}>
+                                                                                                                        {isIncoming ? '←' : '→'}
+                                                                                                                    </Typography>
+                                                                                                                )}
+                                                                                                            </IconButton>
+                                                                                                        </Tooltip>
+                                                                                                        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                                                                                                            {edge.label || 'Related'}
+                                                                                                        </Typography>
                                                                                                     </Box>
                                                                                                 }
                                                                                             />
                                                                                         </ListItem>
-                                                                                    );                                                                                })}
+                                                                                    );
+                                                                                })}
                                                                                 {(!speciesFlow || speciesFlow.edges.length === 0) && (
                                                                                     <Typography variant="body2" color="text.secondary" sx={{ fontStyle: 'italic', p: 1 }}>
                                                                                         No relationships defined.

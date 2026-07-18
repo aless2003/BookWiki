@@ -48,6 +48,11 @@ public class LocationController {
         return locationService.createLink(link);
     }
 
+    @PutMapping("/locations/links/{id}")
+    public LocationLink updateLink(@PathVariable Long id, @RequestBody LocationLink link) {
+        return locationService.updateLink(id, link);
+    }
+
     @DeleteMapping("/locations/links/{id}")
     public void deleteLink(@PathVariable Long id) {
         locationService.deleteLink(id);

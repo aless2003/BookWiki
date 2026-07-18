@@ -52,3 +52,13 @@ export const deleteLocationLink = async (id: number): Promise<void> => {
     });
     if (!res.ok) throw new Error('Failed to delete location link');
 };
+
+export const updateLocationLink = async (id: number, link: LocationLink): Promise<LocationLink> => {
+    const res = await fetch(`http://localhost:3906/api/locations/links/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(link)
+    });
+    if (!res.ok) throw new Error('Failed to update location link');
+    return res.json();
+};
