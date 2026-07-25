@@ -8,6 +8,8 @@ import ReactFlow, {
     Position,
     useNodesState,
     useEdgesState,
+    useUpdateNodeInternals,
+    ReactFlowProvider,
     Panel
 } from 'reactflow';
 import type { Node, Edge } from 'reactflow';
@@ -37,7 +39,13 @@ import { useNavigate } from 'react-router-dom';
 import { fetchSpeciesFlow } from '../utils/speciesApi';
 import type { SpeciesFlow } from '../utils/speciesApi';
 import { resolveShortcodes } from '../constants/media';
-import ELK from 'elkjs/lib/elk.bundled.js';
+import {
+    buildSpeciesGroupColors,
+    groupSpeciesFlowConnections
+} from '../utils/speciesFlowGrouping';
+import { layoutSpeciesFlowNodes, routeSpeciesFlowEdges } from '../utils/speciesFlowLayout';
+import { SpeciesFlowEdge } from './SpeciesFlowEdge';
+import type { SpeciesEdgeGroup, SpeciesHandleSpec } from '../utils/speciesFlowGrouping';
 
 interface SpeciesFlowDiagramProps {
     data: SpeciesFlow;
@@ -55,12 +63,37 @@ interface SpeciesNodeData {
     isInitial?: boolean;
     isHighlighted?: boolean;
     isDimmed?: boolean;
+    handles?: SpeciesHandleSpec[];
     onToggle: (id: number, isExpanded: boolean) => void;
     onNavigate: (id: number) => void;
 }
 
 const nodeWidth = 220;
 const nodeHeight = 80;
+
+/** Fallback connection points, only used by edges without a grouped handle. */
+const DEFAULT_HANDLES: { id: string; type: 'source' | 'target'; position: Position }[] = [
+    { id: 'default-source-bottom', type: 'source', position: Position.Bottom },
+    { id: 'default-target-top', type: 'target', position: Position.Top },
+    { id: 'default-source-right', type: 'source', position: Position.Right },
+    { id: 'default-target-left', type: 'target', position: Position.Left },
+];
+
+const isVerticalSide = (position: Position) =>
+    position === Position.Top || position === Position.Bottom;
+
+/** Paints an edge, its label and its arrows with the color of its relationship group. */
+const applyGroupStyle = (edge: Edge): Edge => {
+    const color = edge.data?.groupColor as string | undefined;
+    if (!color) return edge;
+    return {
+        ...edge,
+        style: { ...edge.style, stroke: color, strokeWidth: 2 },
+        labelStyle: { ...edge.labelStyle, fill: color, fontWeight: 700, fontSize: 10 },
+        markerEnd: typeof edge.markerEnd === 'object' ? { ...edge.markerEnd, color } : edge.markerEnd,
+        markerStart: typeof edge.markerStart === 'object' ? { ...edge.markerStart, color } : edge.markerStart,
+    };
+};
 
 const SpeciesNode = ({ data }: { data: SpeciesNodeData }) => {
     const theme = useTheme();
@@ -104,10 +137,36 @@ const SpeciesNode = ({ data }: { data: SpeciesNodeData }) => {
                 '&:hover .node-actions': { opacity: 1 }
             }}
         >
-            <Handle type="target" position={Position.Top} style={{ visibility: 'hidden' }} />
-            <Handle type="source" position={Position.Bottom} style={{ visibility: 'hidden' }} />
-            <Handle type="target" position={Position.Left} style={{ visibility: 'hidden' }} />
-            <Handle type="source" position={Position.Right} style={{ visibility: 'hidden' }} />
+            {DEFAULT_HANDLES.map((handle) => (
+                <Handle
+                    key={handle.id}
+                    id={handle.id}
+                    type={handle.type}
+                    position={handle.position}
+                    style={{ visibility: 'hidden' }}
+                />
+            ))}
+
+            {(data.handles ?? []).map((handle) => (
+                <Handle
+                    key={`${handle.type}-${handle.id}`}
+                    id={handle.id}
+                    type={handle.type}
+                    position={handle.position}
+                    title={handle.label}
+                    style={{
+                        width: 9,
+                        height: 9,
+                        borderRadius: 5,
+                        background: handle.color,
+                        border: `2px solid ${theme.palette.background.paper}`,
+                        opacity: data.isDimmed ? 0.35 : 0.9,
+                        ...(isVerticalSide(handle.position)
+                            ? { left: `${handle.offset}%` }
+                            : { top: `${handle.offset}%` })
+                    }}
+                />
+            ))}
             
             <Avatar 
                 src={data.pictureUrl ? resolveShortcodes(data.pictureUrl) : undefined}
@@ -199,76 +258,13 @@ const nodeTypes = {
     speciesNode: SpeciesNode,
 };
 
-const elk = new ELK();
-
-const elkOptions = {
-    'elk.algorithm': 'layered',
-    'elk.direction': 'DOWN',
-    'elk.padding': '[top=50,left=50,bottom=50,right=50]',
-
-    // 1. IMPROVE PLACEMENT STRATEGY (The "Fixer")
-    // BRANDES_KOEPF is much smarter about centering nodes relative to their edges
-    'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
-
-    // 2. STRENGTHEN EDGE ROUTING
-    'elk.edgeRouting': 'ORTHOGONAL',
-    // Ensures edges keep a distance from nodes even during the routing phase
-    'elk.layered.edgeRouting.combinedStrategy': 'true',
-
-    // 3. AGGRESSIVE SPACING
-    'elk.spacing.nodeNode': '120',
-    'elk.spacing.edgeNode': '80', // Increased to give labels room
-    'elk.layered.spacing.nodeNodeBetweenLayers': '150', // Vertical gap for labels
-
-    // 4. LABEL HANDLING
-    // This tells ELK to actually reserve space for the text on the lines
-    'elk.edgeLabels.placement': 'CENTER',
-    'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
-
-    // Keep your existing helpful flags
-    'elk.layered.unnecessaryBendpoints': 'true',
-    'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
+const edgeTypes = {
+    speciesFlow: SpeciesFlowEdge,
 };
 
-const getLayoutedElements = async (nodes: Node[], edges: Edge[], direction: 'TB' | 'LR' = 'TB') => {
-    const isHorizontal = direction === 'LR';
-    
-    const elkNodes = nodes.map((node) => ({
-        id: node.id,
-        width: nodeWidth,
-        height: nodeHeight,
-    }));
 
-    const elkEdges = edges.map((edge) => ({
-        id: edge.id,
-        sources: [edge.source],
-        targets: [edge.target],
-    }));
 
-    const layout = await elk.layout({
-        id: 'root',
-        layoutOptions: {
-            ...elkOptions,
-            'elk.direction': isHorizontal ? 'RIGHT' : 'DOWN',
-        },
-        children: elkNodes,
-        edges: elkEdges,
-    });
-
-    return nodes.map((node) => {
-        const elkNode = layout.children?.find((n) => n.id === node.id);
-        if (elkNode) {
-            node.position = { x: elkNode.x || 0, y: elkNode.y || 0 };
-        }
-        return {
-            ...node,
-            targetPosition: isHorizontal ? Position.Left : Position.Top,
-            sourcePosition: isHorizontal ? Position.Right : Position.Bottom,
-        };
-    });
-};
-
-const SpeciesFlowDiagram: React.FC<SpeciesFlowDiagramProps> = ({ data, storyId, targetSpeciesId }) => {
+const SpeciesFlowDiagramInner: React.FC<SpeciesFlowDiagramProps> = ({ data, storyId, targetSpeciesId }) => {
     const theme = useTheme();
     const navigate = useNavigate();
     const [nodes, setNodes, onNodesChange] = useNodesState([]);
@@ -276,21 +272,55 @@ const SpeciesFlowDiagram: React.FC<SpeciesFlowDiagramProps> = ({ data, storyId, 
     const [loading, setLoading] = useState(false);
     const [direction, setDirection] = useState<'TB' | 'LR'>('TB');
     const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+    const [edgeGroups, setEdgeGroups] = useState<SpeciesEdgeGroup[]>([]);
+    const updateNodeInternals = useUpdateNodeInternals();
+    const groupColorsRef = React.useRef<Map<string, string>>(new Map());
+
+    /** Palette used to give each relationship label its own color. */
+    const groupPalette = useMemo(() => [
+        theme.palette.primary.main,
+        theme.palette.secondary.main,
+        theme.palette.success.main,
+        theme.palette.warning.main,
+        theme.palette.info.main,
+        theme.palette.error.main,
+    ], [theme]);
 
     const handleToggleRef = React.useRef<(id: number, isExpanded: boolean) => Promise<void>>(async () => {});
 
     const updateGraphLayout = useCallback(async (newNodes: Node[], newEdges: Edge[], dir: 'TB' | 'LR' = direction) => {
         setLoading(true);
         try {
-            const layoutedNodes = await getLayoutedElements(newNodes, newEdges, dir);
-            setNodes(layoutedNodes);
-            setEdges(newEdges);
+            const dims = { nodeWidth, nodeHeight };
+
+            // Pass 1: place the nodes so we know where every neighbour sits.
+            const layoutedNodes = await layoutSpeciesFlowNodes(newNodes, newEdges, dir, dims);
+
+            // Bundle connections that share a label and a direction onto one connection
+            // point per node side, and keep unrelated connections on separate points.
+            const groupColors = buildSpeciesGroupColors(newEdges, groupPalette, groupColorsRef.current);
+            groupColorsRef.current = groupColors;
+            const grouped = groupSpeciesFlowConnections(
+                layoutedNodes,
+                newEdges,
+                dir,
+                groupColors,
+                dims
+            );
+
+            // Pass 2: re-run ELK with those connection points pinned as ports and keep
+            // its orthogonal routes, so edges bend around nodes they are not related to.
+            const routed = await routeSpeciesFlowEdges(grouped.nodes, grouped.edges, dir, dims);
+
+            setNodes(routed.nodes);
+            setEdges(routed.edges.map(applyGroupStyle));
+            setEdgeGroups(grouped.groups);
         } catch (err) {
             console.error('Layout failed', err);
         } finally {
             setLoading(false);
         }
-    }, [direction, setNodes, setEdges]);
+    }, [direction, setNodes, setEdges, groupPalette]);
 
     const handleToggle = useCallback(async (speciesId: number, isExpanded: boolean) => {
         if (isExpanded) {
@@ -383,6 +413,7 @@ const SpeciesFlowDiagram: React.FC<SpeciesFlowDiagramProps> = ({ data, storyId, 
                 source: e.sourceSpeciesId.toString(),
                 target: e.targetSpeciesId.toString(),
                 label: e.label,
+                data: { isBidirectional: e.isBidirectional },
                 animated: true,
                 type: 'smoothstep',
                 labelStyle: { fill: theme.palette.text.primary, fontWeight: 600, fontSize: 10 },
@@ -429,6 +460,7 @@ const SpeciesFlowDiagram: React.FC<SpeciesFlowDiagramProps> = ({ data, storyId, 
                 source: e.sourceSpeciesId.toString(),
                 target: e.targetSpeciesId.toString(),
                 label: e.label,
+                data: { isBidirectional: e.isBidirectional },
                 animated: true,
                 type: 'smoothstep',
                 labelStyle: { fill: theme.palette.text.primary, fontWeight: 600, fontSize: 10 },
@@ -444,6 +476,27 @@ const SpeciesFlowDiagram: React.FC<SpeciesFlowDiagramProps> = ({ data, storyId, 
         }
     }, [data, storyId, targetSpeciesId, updateGraphLayout, navigate, theme]);
 
+    // Connection points are recomputed on every layout, so React Flow needs to
+    // re-measure the handles of a node whenever they move.
+    const nodeIdsRef = React.useRef<string[]>([]);
+    nodeIdsRef.current = nodes.map(n => n.id);
+    const handleSignature = useMemo(
+        () => nodes
+            .map(n => {
+                const specs = (n.data?.handles ?? []) as SpeciesHandleSpec[];
+                const parts = specs.map(h => h.type + ':' + h.id + ':' + Math.round(h.offset));
+                return n.id + '#' + parts.join(',');
+            })
+            .join('|'),
+        [nodes]
+    );
+
+    useEffect(() => {
+        if (nodeIdsRef.current.length > 0) {
+            updateNodeInternals(nodeIdsRef.current);
+        }
+    }, [handleSignature, updateNodeInternals]);
+
     // Highlighting logic
     const onNodeMouseEnter = useCallback((_: React.MouseEvent, node: Node) => {
         setHoveredNode(node.id);
@@ -457,14 +510,20 @@ const SpeciesFlowDiagram: React.FC<SpeciesFlowDiagramProps> = ({ data, storyId, 
         if (!hoveredNode) return edges;
         return edges.map(edge => {
             const isConnected = edge.source === hoveredNode || edge.target === hoveredNode;
+            const groupColor = (edge.data?.groupColor as string | undefined) ?? theme.palette.primary.main;
             return {
                 ...edge,
                 animated: isConnected,
                 style: {
                     ...edge.style,
-                    stroke: isConnected ? theme.palette.secondary.main : alpha(theme.palette.primary.main, 0.1),
+                    // Keep the group color while hovering so bundles stay recognizable.
+                    stroke: isConnected ? groupColor : alpha(groupColor, 0.12),
                     strokeWidth: isConnected ? 3 : 1,
                     zIndex: isConnected ? 10 : 0
+                },
+                labelStyle: {
+                    ...edge.labelStyle,
+                    fill: isConnected ? groupColor : alpha(groupColor, 0.25)
                 }
             };
         });
@@ -550,6 +609,7 @@ const SpeciesFlowDiagram: React.FC<SpeciesFlowDiagramProps> = ({ data, storyId, 
                 nodes={highlightedNodes}
                 edges={highlightedEdges}
                 nodeTypes={nodeTypes}
+                edgeTypes={edgeTypes}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
                 onNodeMouseEnter={onNodeMouseEnter}
@@ -566,6 +626,50 @@ const SpeciesFlowDiagram: React.FC<SpeciesFlowDiagramProps> = ({ data, storyId, 
                     size={1} 
                 />
                 
+                {edgeGroups.length > 0 && (
+                    <Panel position="top-left">
+                        <Paper
+                            elevation={4}
+                            sx={{
+                                p: 1,
+                                borderRadius: 2,
+                                maxWidth: 240,
+                                bgcolor: alpha(theme.palette.background.paper, 0.9),
+                                backdropFilter: 'blur(8px)',
+                                border: `1px solid ${theme.palette.divider}`,
+                            }}
+                        >
+                            <Typography
+                                variant="caption"
+                                sx={{ fontWeight: 700, color: 'text.secondary', display: 'block', mb: 0.5 }}
+                            >
+                                Relationship groups
+                            </Typography>
+                            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                                {edgeGroups.map(group => (
+                                    <Box key={group.key} sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                                        <Box
+                                            sx={{
+                                                width: 14,
+                                                height: 3,
+                                                borderRadius: 2,
+                                                bgcolor: group.color,
+                                                flexShrink: 0
+                                            }}
+                                        />
+                                        <Typography variant="caption" noWrap sx={{ color: 'text.primary' }}>
+                                            {group.label}
+                                        </Typography>
+                                        <Typography variant="caption" sx={{ color: 'text.disabled' }}>
+                                            ({group.edgeCount})
+                                        </Typography>
+                                    </Box>
+                                ))}
+                            </Box>
+                        </Paper>
+                    </Panel>
+                )}
+
                 <Panel position="top-right">
                     <Box sx={{ display: 'flex', gap: 1 }}>
                         <Paper 
@@ -640,5 +744,12 @@ const SpeciesFlowDiagram: React.FC<SpeciesFlowDiagramProps> = ({ data, storyId, 
         </Box>
     );
 };
+
+/** The store hooks used for handle re-measurement need a provider above them. */
+const SpeciesFlowDiagram: React.FC<SpeciesFlowDiagramProps> = (props) => (
+    <ReactFlowProvider>
+        <SpeciesFlowDiagramInner {...props} />
+    </ReactFlowProvider>
+);
 
 export { SpeciesFlowDiagram };

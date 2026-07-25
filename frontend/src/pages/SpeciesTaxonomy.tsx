@@ -312,7 +312,8 @@ const SpeciesTaxonomy: React.FC = () => {
                                         <Paper sx={{ p: 2, mb: 2, bgcolor: alpha(theme.palette.action.hover, 0.5) }}>
                                             <Typography variant="body2" color="text.secondary">
                                                 This diagram shows relationships between species, such as evolution, growth stages, variants, or social dynamics.
-                                                The diagram is automatically laid out to prevent overlaps. You can pan and zoom.
+                                                Connections that share the same label and direction are bundled onto a single connection point and color, while
+                                                unrelated connections always get their own point on a node. You can pan and zoom.
                                             </Typography>
                                         </Paper>
                                         {flowData && (
